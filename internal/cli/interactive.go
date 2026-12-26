@@ -57,12 +57,12 @@ func (a *app) interactiveLoop(
 	agentFilter catalog.Provider,
 	vacuum bool,
 ) int {
-	reader := bufio.NewReader(a.stdin)
-	input := startLineSourceFn(reader)
 	resize := make(chan os.Signal, 1)
 	terminalOutput := isTerminalOutputFn(a.stdout)
 	stopResize := subscribeResizeFn(resize, terminalOutput)
 	defer stopResize()
+	input := newInteractiveInput(a.stdin, a.stdout, terminalOutput)
+	defer input.Close()
 
 	for {
 		cat, err := scanCatalog(locations)
@@ -76,12 +76,11 @@ func (a *app) interactiveLoop(
 		renderOverview := func(clear bool) {
 			clearTerminal(a.stdout, terminalOutput && clear)
 			printInteractiveOverview(a.stdout, locations, agentFilter, sessions, now)
-			printInteractivePrompt(a.stdout, agentFilter)
 		}
 		renderOverview(false)
 
-		command, ok, err := readInteractiveCommandFn(
-			input,
+		command, ok, err := input.ReadCommand(
+			interactivePrompt(agentFilter),
 			resize,
 			func() { renderOverview(true) },
 		)
@@ -143,12 +142,15 @@ func (a *app) interactiveLoop(
 		renderConfirmation := func(clear bool) {
 			clearTerminal(a.stdout, terminalOutput && clear)
 			printSelectedSessions(a.stdout, selected)
-			printConfirmationPrompt(a.stdout, len(selected))
 		}
 		renderConfirmation(false)
-		confirmed, err := waitForConfirmationFn(input, resize, func() {
-			renderConfirmation(true)
-		})
+		confirmed, err := input.ReadConfirmation(
+			confirmationPrompt(len(selected)),
+			resize,
+			func() {
+				renderConfirmation(true)
+			},
+		)
 		if err != nil {
 			fmt.Fprintf(a.stderr, "读取确认失败: %v\n", err)
 			return 1
@@ -292,16 +294,15 @@ func printInteractiveOverview(
 	catalog.WriteTable(w, sessions, now)
 }
 
-func printInteractivePrompt(stdout io.Writer, agentFilter catalog.Provider) {
-	fmt.Fprintf(
-		stdout,
-		"\n[%s] 序号(1,3-5) | agent 筛选 | a 可清理 | r 刷新 | h 帮助 | q 退出 > ",
+func interactivePrompt(agentFilter catalog.Provider) string {
+	return fmt.Sprintf(
+		"[%s] 序号(1,3-5) | agent 筛选 | a 可清理 | r 刷新 | h 帮助 | q 退出 > ",
 		formatAgentFilter(agentFilter),
 	)
 }
 
-func printConfirmationPrompt(stdout io.Writer, count int) {
-	fmt.Fprintf(stdout, "\n确认永久删除以上 %d 个会话？输入 yes 继续，其他任意输入取消: ", count)
+func confirmationPrompt(count int) string {
+	return fmt.Sprintf("确认永久删除以上 %d 个会话？输入 yes 继续，其他任意输入取消: ", count)
 }
 
 func isTerminalOutput(w io.Writer) bool {
@@ -374,6 +375,7 @@ func printInteractiveCommands(
   r           重新扫描会话目录
   h           显示本帮助
   q           退出
+  ↑ / ↓       浏览本次交互的命令历史
 
 当前 Agent 筛选: %s
 活动会话和置顶会话不会通过交互命令被清理。

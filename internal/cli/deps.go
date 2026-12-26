@@ -18,4 +18,5 @@ var (
 	subscribeResizeFn        = subscribeResize
 	readInteractiveCommandFn = readInteractiveCommand
 	waitForConfirmationFn    = waitForConfirmation
+	prepareTerminalInputFn   = prepareTerminalInput
 )
