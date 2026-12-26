@@ -21,6 +21,21 @@
 ## 构建
 
 ```bash
+make build
+make clean
+```
+
+`make build` 默认生成当前目录下的 `agent-session-clean`，`make clean` 删除该文件。
+可通过变量覆盖工具链和输出路径：
+
+```bash
+make build BINARY=dist/agent-session-clean
+make clean BINARY=dist/agent-session-clean
+```
+
+也可以直接使用 Go：
+
+```bash
 go build -buildvcs=false -o agent-session-clean ./cmd/agent-session-clean
 ```
 
