@@ -34,7 +34,7 @@ func (a *app) newInteractiveCommand() *cobra.Command {
 }
 
 func (a *app) runInteractive(options interactiveOptions) error {
-	locations, err := catalog.ResolveLocations(options.codexHome, options.agyHome)
+	locations, err := resolveLocations(options.codexHome, options.agyHome)
 	if err != nil {
 		return statusError(1, err)
 	}
@@ -58,14 +58,14 @@ func (a *app) interactiveLoop(
 	vacuum bool,
 ) int {
 	reader := bufio.NewReader(a.stdin)
-	input := startLineSource(reader)
+	input := startLineSourceFn(reader)
 	resize := make(chan os.Signal, 1)
-	terminalOutput := isTerminalOutput(a.stdout)
-	stopResize := subscribeResize(resize, terminalOutput)
+	terminalOutput := isTerminalOutputFn(a.stdout)
+	stopResize := subscribeResizeFn(resize, terminalOutput)
 	defer stopResize()
 
 	for {
-		cat, err := catalog.Scan(locations)
+		cat, err := scanCatalog(locations)
 		if err != nil {
 			fmt.Fprintln(a.stderr, err)
 			return 1
@@ -80,7 +80,7 @@ func (a *app) interactiveLoop(
 		}
 		renderOverview(false)
 
-		command, ok, err := readInteractiveCommand(
+		command, ok, err := readInteractiveCommandFn(
 			input,
 			resize,
 			func() { renderOverview(true) },
@@ -146,7 +146,7 @@ func (a *app) interactiveLoop(
 			printConfirmationPrompt(a.stdout, len(selected))
 		}
 		renderConfirmation(false)
-		confirmed, err := waitForConfirmation(input, resize, func() {
+		confirmed, err := waitForConfirmationFn(input, resize, func() {
 			renderConfirmation(true)
 		})
 		if err != nil {
@@ -159,7 +159,7 @@ func (a *app) interactiveLoop(
 		}
 
 		fmt.Fprintln(a.stdout)
-		result, cleanErr := cleaner.Clean(
+		result, cleanErr := cleanSessions(
 			locations,
 			selected,
 			cleaner.Options{Vacuum: vacuum},

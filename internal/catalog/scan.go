@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"agent-session-clean/internal/filelock"
 )
 
 var rolloutIDPattern = regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
@@ -22,7 +20,7 @@ var rolloutIDPattern = regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 // ResolveLocations applies explicit overrides, provider environment variables,
 // and the standard Codex and Antigravity data locations.
 func ResolveLocations(codexOverride, agyOverride string) (Locations, error) {
-	userHome, err := os.UserHomeDir()
+	userHome, err := userHomeDir()
 	if err != nil {
 		return Locations{}, fmt.Errorf("无法确定用户目录: %w", err)
 	}
@@ -47,11 +45,11 @@ func ResolveLocations(codexOverride, agyOverride string) (Locations, error) {
 		agyHome = filepath.Join(userHome, ".gemini", "antigravity-cli")
 	}
 
-	codexAbsolute, err := filepath.Abs(codexHome)
+	codexAbsolute, err := pathAbs(codexHome)
 	if err != nil {
 		return Locations{}, err
 	}
-	agyAbsolute, err := filepath.Abs(agyHome)
+	agyAbsolute, err := pathAbs(agyHome)
 	if err != nil {
 		return Locations{}, err
 	}
@@ -96,12 +94,9 @@ func Scan(locations Locations) (Catalog, error) {
 	}
 	if agyExists {
 		foundRoot = true
-		sessions, warnings, scanErr := scanAgy(locations.AgyHome)
+		sessions, warnings := scanAgy(locations.AgyHome)
 		result.Sessions = append(result.Sessions, sessions...)
 		result.Warnings = append(result.Warnings, warnings...)
-		if scanErr != nil {
-			return result, scanErr
-		}
 	}
 
 	if !foundRoot {
@@ -125,7 +120,7 @@ func Scan(locations Locations) (Catalog, error) {
 }
 
 func directoryExists(path string) (bool, error) {
-	info, err := os.Stat(path)
+	info, err := statPath(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -140,7 +135,7 @@ func directoryExists(path string) (bool, error) {
 
 // scanCodex discovers sessions from rollout files and the current state DBs.
 func scanCodex(home string) ([]Session, []string, error) {
-	info, err := os.Stat(home)
+	info, err := statPath(home)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fmt.Errorf("Codex 数据目录不存在: %s", home)
@@ -158,7 +153,7 @@ func scanCodex(home string) ([]Session, []string, error) {
 	indexNames, indexWarnings := loadSessionIndexNames(filepath.Join(home, "session_index.jsonl"))
 	warnings = append(warnings, indexWarnings...)
 
-	rolloutFiles, fileWarnings := discoverRolloutFiles(filepath.Join(home, "sessions"))
+	rolloutFiles, fileWarnings := discoverRolloutFilesFn(filepath.Join(home, "sessions"))
 	warnings = append(warnings, fileWarnings...)
 
 	metadataByPath := make(map[string]threadMeta, len(metadata))
@@ -294,7 +289,7 @@ func applyThreadMetadata(session *Session, meta threadMeta, indexName string) {
 
 func markSessionState(home string, session *Session, warnings *[]string) {
 	lockPath := filepath.Join(home, "thread-writer-locks", session.ID+".lock")
-	held, err := filelock.IsHeld(lockPath)
+	held, err := lockHeld(lockPath)
 	if err != nil {
 		session.Active = true
 		*warnings = append(*warnings, fmt.Sprintf("无法检查会话 %s 的写入锁，已按活动会话处理: %v", session.ID, err))
@@ -310,13 +305,13 @@ type rolloutFile struct {
 }
 
 func discoverRolloutFiles(root string) ([]rolloutFile, []string) {
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+	if _, err := statPath(root); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 
 	var files []rolloutFile
 	var warnings []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := walkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			warnings = append(warnings, fmt.Sprintf("扫描 %s 失败: %v", path, walkErr))
 			if entry != nil && entry.IsDir() {
@@ -327,7 +322,7 @@ func discoverRolloutFiles(root string) ([]rolloutFile, []string) {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".jsonl") {
 			return nil
 		}
-		info, err := entry.Info()
+		info, err := entryInfo(entry)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("读取 %s 信息失败: %v", path, err))
 			return nil
@@ -351,7 +346,7 @@ func sessionIDFromFilename(path string) string {
 
 func loadSessionIndexNames(path string) (map[string]string, []string) {
 	names := make(map[string]string)
-	file, err := os.Open(path)
+	file, err := openFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return names, nil
 	}
@@ -388,7 +383,7 @@ type rolloutMeta struct {
 }
 
 func parseRollout(path string) rolloutMeta {
-	file, err := os.Open(path)
+	file, err := openFile(path)
 	if err != nil {
 		return rolloutMeta{}
 	}
@@ -520,7 +515,7 @@ func cleanPath(path string) string {
 	if path == "" {
 		return ""
 	}
-	absolute, err := filepath.Abs(path)
+	absolute, err := pathAbs(path)
 	if err != nil {
 		return filepath.Clean(path)
 	}

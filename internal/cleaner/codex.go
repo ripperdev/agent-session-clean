@@ -32,11 +32,8 @@ func cleanCodex(
 	}
 
 	ids, allPaths, trustedPaths := collectTargets(home, sessions)
-	if len(ids) == 0 {
-		return result, errors.New("没有可清理的会话 ID")
-	}
 
-	globalLock, err := filelock.Acquire(filepath.Join(home, ".agent-session-clean.lock"), 0)
+	globalLock, err := lockAcquire(filepath.Join(home, ".agent-session-clean.lock"), 0)
 	if err != nil {
 		if errors.Is(err, filelock.ErrBusy) {
 			return result, errors.New("已有另一个 agent-session-clean 实例正在运行")
@@ -51,7 +48,7 @@ func cleanCodex(
 	}
 	defer releaseSessionLocks(sessionLocks)
 
-	databasePaths, err := discoverDatabases(home)
+	databasePaths, err := discoverDatabasesFn(home)
 	if err != nil {
 		return result, err
 	}
@@ -64,7 +61,7 @@ func cleanCodex(
 	printProgress(progress, "正在清理 SQLite 索引与历史记录...")
 	changedDatabases := make([]string, 0)
 	for _, path := range databasePaths {
-		rows, changed, err := cleanDatabase(path, ids, allPaths)
+		rows, changed, err := cleanDatabaseFn(path, ids, allPaths)
 		if err != nil {
 			return result, fmt.Errorf("清理数据库 %s 失败: %w", filepath.Base(path), err)
 		}
@@ -76,15 +73,15 @@ func cleanCodex(
 	}
 
 	printProgress(progress, "正在更新 JSONL 索引...")
-	indexLock, err := filelock.Acquire(filepath.Join(home, "session_index.jsonl.lock"), 5*time.Second)
+	indexLock, err := lockAcquire(filepath.Join(home, "session_index.jsonl.lock"), 5*time.Second)
 	if err != nil {
 		if errors.Is(err, filelock.ErrBusy) {
 			return result, errors.New("Codex 正在写入会话索引，请稍后重试")
 		}
 		return result, fmt.Errorf("获取会话索引锁失败: %w", err)
 	}
-	indexEntries, indexErr := rewriteJSONLIndex(filepath.Join(home, "session_index.jsonl"), "id", ids)
-	historyEntries, historyErr := rewriteJSONLIndex(filepath.Join(home, "history.jsonl"), "session_id", ids)
+	indexEntries, indexErr := rewriteJSONLIndexFn(filepath.Join(home, "session_index.jsonl"), "id", ids)
+	historyEntries, historyErr := rewriteJSONLIndexFn(filepath.Join(home, "history.jsonl"), "session_id", ids)
 	_ = indexLock.Release()
 	if indexErr != nil {
 		return result, fmt.Errorf("更新 session_index.jsonl 失败: %w", indexErr)
@@ -95,7 +92,7 @@ func cleanCodex(
 	result.IndexEntries = indexEntries + historyEntries
 
 	printProgress(progress, "正在删除会话文件及附属文件...")
-	fileResult, fileErr := removeSessionFiles(home, ids, trustedPaths)
+	fileResult, fileErr := removeSessionFilesFn(home, ids, trustedPaths)
 	result.SessionFiles += fileResult.files
 	result.SessionBytes += fileResult.bytes
 	result.Warnings = append(result.Warnings, fileResult.warnings...)
@@ -103,7 +100,7 @@ func cleanCodex(
 	if options.Vacuum {
 		printProgress(progress, "正在压缩 SQLite 数据库...")
 		for _, path := range changedDatabases {
-			if err := vacuumDatabase(path); err != nil {
+			if err := vacuumDatabaseFn(path); err != nil {
 				result.Warnings = append(result.Warnings, fmt.Sprintf("压缩 %s 失败: %v", filepath.Base(path), err))
 				continue
 			}
@@ -170,7 +167,7 @@ func lockSessions(home string, ids map[string]struct{}) ([]heldSessionLock, erro
 	held := make([]heldSessionLock, 0, len(sortedIDs))
 	for _, id := range sortedIDs {
 		path := filepath.Join(lockDir, id+".lock")
-		lock, err := filelock.Acquire(path, 0)
+		lock, err := lockAcquire(path, 0)
 		if err != nil {
 			releaseSessionLocks(held)
 			if errors.Is(err, filelock.ErrBusy) {
@@ -186,12 +183,12 @@ func lockSessions(home string, ids map[string]struct{}) ([]heldSessionLock, erro
 func releaseSessionLocks(held []heldSessionLock) {
 	for i := len(held) - 1; i >= 0; i-- {
 		_ = held[i].lock.Release()
-		_ = os.Remove(held[i].path)
+		_ = remove(held[i].path)
 	}
 }
 
 func discoverDatabases(home string) ([]string, error) {
-	entries, err := os.ReadDir(home)
+	entries, err := readDir(home)
 	if err != nil {
 		return nil, fmt.Errorf("读取 Codex 数据目录失败: %w", err)
 	}
@@ -219,7 +216,7 @@ func printProgress(w io.Writer, message string) {
 func databaseDiskSize(path string) int64 {
 	var size int64
 	for _, candidate := range []string{path, path + "-wal"} {
-		if info, err := os.Stat(candidate); err == nil {
+		if info, err := statPath(candidate); err == nil {
 			size += info.Size()
 		}
 	}
@@ -227,7 +224,7 @@ func databaseDiskSize(path string) int64 {
 }
 
 func cleanAbsolute(path string) string {
-	absolute, err := filepath.Abs(path)
+	absolute, err := pathAbs(path)
 	if err != nil {
 		return filepath.Clean(path)
 	}
@@ -237,7 +234,7 @@ func cleanAbsolute(path string) string {
 func within(root, target string) bool {
 	root = cleanAbsolute(root)
 	target = cleanAbsolute(target)
-	relative, err := filepath.Rel(root, target)
+	relative, err := pathRel(root, target)
 	if err != nil {
 		return false
 	}

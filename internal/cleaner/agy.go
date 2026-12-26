@@ -13,7 +13,6 @@ import (
 
 	"agent-session-clean/internal/catalog"
 	"agent-session-clean/internal/filelock"
-	"agent-session-clean/internal/sqlitex"
 )
 
 func cleanAgy(
@@ -31,7 +30,7 @@ func cleanAgy(
 		ids[session.ID] = struct{}{}
 	}
 
-	globalLock, err := filelock.Acquire(filepath.Join(home, ".agent-session-clean.lock"), 0)
+	globalLock, err := lockAcquire(filepath.Join(home, ".agent-session-clean.lock"), 0)
 	if err != nil {
 		if errors.Is(err, filelock.ErrBusy) {
 			return result, errors.New("已有另一个 agent-session-clean 实例正在运行")
@@ -40,7 +39,7 @@ func cleanAgy(
 	}
 	defer globalLock.Release()
 
-	active, activeWarnings := catalog.AgyActiveSessionIDs(home)
+	active, activeWarnings := agyActiveSessionIDsFn(home)
 	result.Warnings = append(result.Warnings, activeWarnings...)
 	for id := range ids {
 		if _, isActive := active[id]; isActive {
@@ -53,7 +52,7 @@ func cleanAgy(
 	databasePath := filepath.Join(home, "conversation_summaries.db")
 	databaseBefore := databaseDiskSize(databasePath)
 	printProgress(progress, "正在清理 Agy SQLite 会话索引...")
-	databaseRows, databaseChanged, err := cleanAgyDatabase(databasePath, idValues)
+	databaseRows, databaseChanged, err := cleanAgyDatabaseFn(databasePath, idValues)
 	if err != nil {
 		return result, fmt.Errorf("清理 Agy 会话数据库失败: %w", err)
 	}
@@ -63,7 +62,7 @@ func cleanAgy(
 	}
 
 	printProgress(progress, "正在更新 Agy 会话缓存与历史索引...")
-	indexEntries, indexWarnings, indexErr := rewriteAgyIndexes(home, ids)
+	indexEntries, indexWarnings, indexErr := rewriteAgyIndexesFn(home, ids)
 	result.IndexEntries += indexEntries
 	result.Warnings = append(result.Warnings, indexWarnings...)
 	if indexErr != nil {
@@ -71,14 +70,14 @@ func cleanAgy(
 	}
 
 	printProgress(progress, "正在删除 Agy 会话目录...")
-	removed, removedBytes, removeWarnings, removeErr := removeAgyData(home, sessions, ids)
+	removed, removedBytes, removeWarnings, removeErr := removeAgyDataFn(home, sessions, ids)
 	result.SessionFiles += removed
 	result.SessionBytes += removedBytes
 	result.Warnings = append(result.Warnings, removeWarnings...)
 
 	if options.Vacuum && databaseChanged {
 		printProgress(progress, "正在压缩 Agy SQLite 数据库...")
-		if err := vacuumDatabase(databasePath); err != nil {
+		if err := vacuumDatabaseFn(databasePath); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("压缩 %s 失败: %v", filepath.Base(databasePath), err))
 		} else if after := databaseDiskSize(databasePath); databaseBefore > after {
 			result.DatabaseBytesFreed += databaseBefore - after
@@ -89,13 +88,13 @@ func cleanAgy(
 }
 
 func cleanAgyDatabase(path string, ids []string) (int64, bool, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err := statPath(path); errors.Is(err, os.ErrNotExist) {
 		return 0, false, nil
 	} else if err != nil {
 		return 0, false, err
 	}
 
-	db, err := sqlitex.Open(path, false)
+	db, err := sqliteOpen(path, false)
 	if err != nil {
 		return 0, false, err
 	}
@@ -103,7 +102,7 @@ func cleanAgyDatabase(path string, ids []string) (int64, bool, error) {
 
 	tables := make(map[string]map[string]bool)
 	for _, table := range []string{"conversation_parents", "conversation_summaries", "conversations_fts"} {
-		columns, err := sqlitex.TableColumns(db, table)
+		columns, err := tableColumns(db, table)
 		if err != nil {
 			return 0, false, err
 		}
@@ -112,7 +111,7 @@ func cleanAgyDatabase(path string, ids []string) (int64, bool, error) {
 		}
 	}
 
-	tx, err := db.Begin()
+	tx, err := beginTx(db)
 	if err != nil {
 		return 0, false, err
 	}
@@ -128,13 +127,13 @@ func cleanAgyDatabase(path string, ids []string) (int64, bool, error) {
 		{"conversation_parents", "parent_id"},
 		{"conversation_summaries", "conversation_id"},
 	} {
-		count, err := deleteWhere(tx, tables, statement.table, statement.column, ids)
+		count, err := deleteWhereFn(tx, tables, statement.table, statement.column, ids)
 		if err != nil {
 			return 0, false, err
 		}
 		removed += count
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitTx(tx); err != nil {
 		return 0, false, err
 	}
 	return removed, removed > 0, nil
@@ -210,12 +209,12 @@ func rewriteAgyMetadataCache(path string, ids map[string]struct{}) (int, error) 
 		if removed == 0 {
 			return nil, 0, nil
 		}
-		encoded, err := json.Marshal(conversations)
+		encoded, err := marshalJSON(conversations)
 		if err != nil {
 			return nil, 0, err
 		}
 		root["conversations"] = encoded
-		result, err := json.MarshalIndent(root, "", "  ")
+		result, err := marshalJSONIndent(root, "", "  ")
 		if err != nil {
 			return nil, 0, err
 		}
@@ -239,7 +238,7 @@ func rewriteAgyLastConversations(path string, ids map[string]struct{}) (int, err
 		if removed == 0 {
 			return nil, 0, nil
 		}
-		result, err := json.MarshalIndent(conversations, "", "  ")
+		result, err := marshalJSONIndent(conversations, "", "  ")
 		if err != nil {
 			return nil, 0, err
 		}
@@ -265,7 +264,7 @@ func rewriteAgyWorkingSet(path string, ids map[string]struct{}) (int, error) {
 		if removed == 0 {
 			return nil, 0, nil
 		}
-		result, err := json.MarshalIndent(kept, "", "  ")
+		result, err := marshalJSONIndent(kept, "", "  ")
 		if err != nil {
 			return nil, 0, err
 		}
@@ -278,7 +277,7 @@ func rewriteJSONFile(
 	transform func([]byte) ([]byte, int, error),
 ) (int, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		before, err := os.Lstat(path)
+		before, err := lstatPath(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, nil
 		}
@@ -288,7 +287,7 @@ func rewriteJSONFile(
 		if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
 			return 0, fmt.Errorf("%s 不是普通文件", path)
 		}
-		data, err := os.ReadFile(path)
+		data, err := readData(path)
 		if err != nil {
 			return 0, err
 		}
@@ -300,13 +299,13 @@ func rewriteJSONFile(
 		if err != nil {
 			return 0, err
 		}
-		after, err := os.Stat(path)
+		after, err := statPath(path)
 		if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-			_ = os.Remove(tempPath)
+			_ = remove(tempPath)
 			continue
 		}
-		if err := os.Rename(tempPath, path); err != nil {
-			_ = os.Remove(tempPath)
+		if err := rename(tempPath, path); err != nil {
+			_ = remove(tempPath)
 			return 0, err
 		}
 		return removed, nil
@@ -315,7 +314,7 @@ func rewriteJSONFile(
 }
 
 func removeAgySummaryProto(path string, ids map[string]struct{}) (bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := readData(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -324,7 +323,7 @@ func removeAgySummaryProto(path string, ids map[string]struct{}) (bool, error) {
 	}
 	for id := range ids {
 		if bytes.Contains(data, []byte(id)) {
-			if err := os.Remove(path); err != nil {
+			if err := remove(path); err != nil {
 				return false, err
 			}
 			return true, nil
@@ -365,7 +364,7 @@ func removeAgyData(
 	var removed int
 	var removedBytes int64
 	for _, path := range sortedPaths {
-		info, err := os.Lstat(path)
+		info, err := lstatPath(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -377,7 +376,7 @@ func removeAgyData(
 		if info.IsDir() {
 			size = agyPathBytes(path)
 		}
-		if err := os.RemoveAll(path); err != nil {
+		if err := removeAll(path); err != nil {
 			errs = append(errs, fmt.Errorf("删除 Agy 会话目录 %s 失败: %w", path, err))
 			continue
 		}
@@ -398,7 +397,7 @@ func removeAgyData(
 
 func removeAgySavedEntries(home string, ids map[string]struct{}) (int, int64, []string) {
 	root := filepath.Join(home, "conversations")
-	entries, err := os.ReadDir(root)
+	entries, err := readDir(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil
 	}
@@ -426,14 +425,14 @@ func removeAgySavedEntries(home string, ids map[string]struct{}) (int, int64, []
 		}
 		path := filepath.Join(root, name)
 		size := int64(0)
-		if info, err := os.Lstat(path); err == nil {
+		if info, err := lstatPath(path); err == nil {
 			if info.IsDir() {
 				size = agyPathBytes(path)
 			} else {
 				size = info.Size()
 			}
 		}
-		if err := os.RemoveAll(path); err != nil {
+		if err := removeAll(path); err != nil {
 			warnings = append(warnings, fmt.Sprintf("删除 Agy 已保存会话 %s 失败: %v", name, err))
 			continue
 		}
@@ -445,12 +444,12 @@ func removeAgySavedEntries(home string, ids map[string]struct{}) (int, int64, []
 
 func agyPathBytes(root string) int64 {
 	var size int64
-	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	_ = walkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
 		if !entry.IsDir() {
-			if info, infoErr := entry.Info(); infoErr == nil {
+			if info, infoErr := entryInfo(entry); infoErr == nil {
 				size += info.Size()
 			}
 		}

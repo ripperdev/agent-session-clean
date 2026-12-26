@@ -89,16 +89,13 @@ func ParseAge(raw string) (time.Duration, error) {
 			return 0, fmt.Errorf("无效时长 %q", raw)
 		}
 		unit := strings.ToLower(value[offset+match[4] : offset+match[5]])
-		multiplier, ok := map[string]float64{
+		multiplier := map[string]float64{
 			"s": float64(time.Second),
 			"m": float64(time.Minute),
 			"h": float64(time.Hour),
 			"d": float64(24 * time.Hour),
 			"w": float64(7 * 24 * time.Hour),
 		}[unit]
-		if !ok {
-			return 0, fmt.Errorf("无效时长 %q", raw)
-		}
 		total += number * multiplier
 		if total > float64(math.MaxInt64) {
 			return 0, fmt.Errorf("时长 %q 过大", raw)

@@ -12,6 +12,11 @@ import (
 
 var ErrBusy = errors.New("lock is held")
 
+var (
+	openFile = os.Open
+	flock    = syscall.Flock
+)
+
 type Lock struct {
 	file *os.File
 }
@@ -25,7 +30,7 @@ func Acquire(path string, wait time.Duration) (*Lock, error) {
 
 	deadline := time.Now().Add(wait)
 	for {
-		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return &Lock{file: file}, nil
 		}
@@ -45,7 +50,7 @@ func (l *Lock) Release() error {
 	if l == nil || l.file == nil {
 		return nil
 	}
-	unlockErr := syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
+	unlockErr := flock(int(l.file.Fd()), syscall.LOCK_UN)
 	closeErr := l.file.Close()
 	l.file = nil
 	if unlockErr != nil {
@@ -57,7 +62,7 @@ func (l *Lock) Release() error {
 // IsHeld reports whether another process currently holds an advisory lock on
 // an existing lock file.
 func IsHeld(path string) (bool, error) {
-	file, err := os.Open(path)
+	file, err := openFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -66,9 +71,9 @@ func IsHeld(path string) (bool, error) {
 	}
 	defer file.Close()
 
-	err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	err = flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err == nil {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = flock(int(file.Fd()), syscall.LOCK_UN)
 		return false, nil
 	}
 	if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {

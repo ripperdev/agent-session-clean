@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"agent-session-clean/internal/filelock"
 )
 
 var uuidPattern = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -45,7 +43,7 @@ type agyBrainEntry struct {
 	updated time.Time
 }
 
-func scanAgy(home string) ([]Session, []string, error) {
+func scanAgy(home string) ([]Session, []string) {
 	var warnings []string
 
 	active, activeWarnings := AgyActiveSessionIDs(home)
@@ -55,7 +53,7 @@ func scanAgy(home string) ([]Session, []string, error) {
 	warnings = append(warnings, metadataWarnings...)
 	lastWorkspaces := loadAgyLastWorkspaces(filepath.Join(home, "cache", "last_conversations.json"))
 
-	brains, brainWarnings := discoverAgyBrainEntries(filepath.Join(home, "brain"))
+	brains, brainWarnings := discoverAgyBrainEntriesFn(filepath.Join(home, "brain"))
 	warnings = append(warnings, brainWarnings...)
 
 	byID := make(map[string]Session, len(brains)+len(metadata))
@@ -115,12 +113,12 @@ func scanAgy(home string) ([]Session, []string, error) {
 	for _, session := range byID {
 		sessions = append(sessions, session)
 	}
-	return sessions, warnings, nil
+	return sessions, warnings
 }
 
 func loadAgyLastWorkspaces(path string) map[string]string {
 	result := make(map[string]string)
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return result
 	}
@@ -138,7 +136,7 @@ func loadAgyLastWorkspaces(path string) map[string]string {
 }
 
 func loadAgyMetadata(path string) (map[string]agyConversationMetadata, []string) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -163,12 +161,12 @@ func loadAgyMetadata(path string) (map[string]agyConversationMetadata, []string)
 
 func discoverAgyBrainEntries(root string) (map[string]agyBrainEntry, []string) {
 	result := make(map[string]agyBrainEntry)
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+	if _, err := statPath(root); errors.Is(err, os.ErrNotExist) {
 		return result, nil
 	}
 
 	var warnings []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := walkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			warnings = append(warnings, fmt.Sprintf("扫描 Agy 会话目录 %s 失败: %v", path, walkErr))
 			if entry != nil && entry.IsDir() {
@@ -180,7 +178,7 @@ func discoverAgyBrainEntries(root string) (map[string]agyBrainEntry, []string) {
 			return nil
 		}
 
-		relative, err := filepath.Rel(root, path)
+		relative, err := pathRel(root, path)
 		if err != nil || relative == "." {
 			return nil
 		}
@@ -216,11 +214,11 @@ func isAgyBrainConversationPath(segments []string) bool {
 func directoryFootprint(root string) (int64, time.Time, error) {
 	var size int64
 	var latest time.Time
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := walkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		info, err := entry.Info()
+		info, err := entryInfo(entry)
 		if err != nil {
 			return err
 		}
@@ -268,10 +266,7 @@ func workspacePath(raw string) string {
 	if err != nil || parsed.Scheme != "file" {
 		return filepath.Clean(raw)
 	}
-	path := parsed.Path
-	if unescaped, err := url.PathUnescape(path); err == nil {
-		path = unescaped
-	}
+	path, _ := url.PathUnescape(parsed.Path)
 	if path == "" {
 		return ""
 	}
@@ -302,7 +297,7 @@ func latestTime(values ...time.Time) time.Time {
 
 func parseAgyTranscript(brainPath string) (string, time.Time) {
 	path := filepath.Join(brainPath, ".system_generated", "logs", "transcript.jsonl")
-	file, err := os.Open(path)
+	file, err := openFile(path)
 	if err != nil {
 		return "", time.Time{}
 	}
@@ -355,7 +350,7 @@ func AgyActiveSessionIDs(home string) (map[string]struct{}, []string) {
 		filepath.Join(home, "conversation_leases"),
 		filepath.Join(home, "leases"),
 	} {
-		err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+		err := walkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
 			if errors.Is(walkErr, os.ErrNotExist) {
 				return nil
 			}
@@ -369,7 +364,7 @@ func AgyActiveSessionIDs(home string) (map[string]struct{}, []string) {
 			if id == "" {
 				return nil
 			}
-			held, err := filelock.IsHeld(path)
+			held, err := lockHeld(path)
 			if err != nil {
 				active[id] = struct{}{}
 				warnings = append(warnings, fmt.Sprintf("无法检查 Agy 会话 %s 的活动锁: %v", id, err))
@@ -404,7 +399,7 @@ func setAgyActiveState(
 		filepath.Join(home, "conversation_leases", session.ID+".lock"),
 	}
 	for _, candidate := range candidates {
-		held, err := filelock.IsHeld(candidate)
+		held, err := lockHeld(candidate)
 		if err != nil {
 			session.Active = true
 			*warnings = append(*warnings, fmt.Sprintf("无法检查 Agy 会话 %s 的活动锁: %v", session.ID, err))

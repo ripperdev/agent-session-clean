@@ -1,7 +1,6 @@
 package cleaner
 
 import (
-	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,7 +9,7 @@ import (
 )
 
 func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) (int64, bool, error) {
-	db, err := sqlitex.Open(path, false)
+	db, err := sqliteOpen(path, false)
 	if err != nil {
 		return 0, false, err
 	}
@@ -41,7 +40,7 @@ func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) 
 		"turns",
 	}
 	for _, table := range tableNames {
-		columns, err := sqlitex.TableColumns(db, table)
+		columns, err := tableColumns(db, table)
 		if err != nil {
 			return 0, false, err
 		}
@@ -53,7 +52,7 @@ func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) 
 		return 0, false, nil
 	}
 
-	tx, err := db.Begin()
+	tx, err := beginTx(db)
 	if err != nil {
 		return 0, false, err
 	}
@@ -63,12 +62,12 @@ func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) 
 	var removed int64
 
 	deleteIDs := func(table, column string) error {
-		count, err := deleteWhere(tx, tables, table, column, idValues)
+		count, err := deleteWhereFn(tx, tables, table, column, idValues)
 		removed += count
 		return err
 	}
 	deletePaths := func(table, column string) error {
-		count, err := deleteWhere(tx, tables, table, column, rolloutPaths)
+		count, err := deleteWhereFn(tx, tables, table, column, rolloutPaths)
 		removed += count
 		return err
 	}
@@ -109,7 +108,7 @@ func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) 
 	}
 
 	// Turn metadata stores the session ID in turns.rollout.
-	turnRows, err := deleteTurnMetadata(tx, tables, idValues)
+	turnRows, err := deleteTurnMetadataFn(tx, tables, idValues)
 	if err != nil {
 		return 0, false, err
 	}
@@ -132,14 +131,14 @@ func cleanDatabase(path string, ids map[string]struct{}, rolloutPaths []string) 
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := commitTx(tx); err != nil {
 		return 0, false, err
 	}
 	return removed, removed > 0, nil
 }
 
 func deleteWhere(
-	tx *sql.Tx,
+	tx sqlExecutor,
 	tables map[string]map[string]bool,
 	table string,
 	column string,
@@ -181,7 +180,7 @@ func deleteWhere(
 }
 
 func deleteTurnMetadata(
-	tx *sql.Tx,
+	tx sqlExecutor,
 	tables map[string]map[string]bool,
 	ids []string,
 ) (int64, error) {

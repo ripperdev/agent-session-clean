@@ -10,9 +10,24 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+type columnRows interface {
+	Next() bool
+	Scan(dest ...any) error
+	Err() error
+	Close() error
+}
+
+var (
+	openSQL   = sql.Open
+	execSQL   = func(db *sql.DB, query string) (sql.Result, error) { return db.Exec(query) }
+	queryRows = func(db *sql.DB, table string) (columnRows, error) {
+		return db.Query("PRAGMA table_info(" + QuoteIdent(table) + ")")
+	}
+)
+
 // Open opens a Codex SQLite database with conservative concurrency settings.
 func Open(path string, readOnly bool) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn(path, readOnly))
+	db, err := openSQL("sqlite", dsn(path, readOnly))
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +62,7 @@ func dsn(path string, readOnly bool) string {
 // TableColumns returns column names for a table. A missing table returns an
 // empty map and no error.
 func TableColumns(db *sql.DB, table string) (map[string]bool, error) {
-	rows, err := db.Query("PRAGMA table_info(" + QuoteIdent(table) + ")")
+	rows, err := queryRows(db, table)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +96,7 @@ func QuoteIdent(identifier string) string {
 
 // Checkpoint asks SQLite to fold the WAL back into the main database.
 func Checkpoint(db *sql.DB) error {
-	_, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	_, err := execSQL(db, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return err
 }
 
@@ -93,10 +108,10 @@ func Vacuum(path string) error {
 	}
 	defer db.Close()
 
-	if _, err := db.Exec("VACUUM"); err != nil {
+	if _, err := execSQL(db, "VACUUM"); err != nil {
 		return fmt.Errorf("vacuum: %w", err)
 	}
-	if _, err := db.Exec("PRAGMA optimize"); err != nil {
+	if _, err := execSQL(db, "PRAGMA optimize"); err != nil {
 		return fmt.Errorf("optimize: %w", err)
 	}
 	if err := Checkpoint(db); err != nil {

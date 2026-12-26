@@ -46,11 +46,11 @@ func (a *app) runList(options listOptions) error {
 	if err != nil {
 		return statusError(2, err)
 	}
-	locations, err := catalog.ResolveLocations(options.codexHome, options.agyHome)
+	locations, err := resolveLocations(options.codexHome, options.agyHome)
 	if err != nil {
 		return statusError(1, err)
 	}
-	cat, err := catalog.Scan(locations)
+	cat, err := scanCatalog(locations)
 	if err != nil {
 		return statusError(1, err)
 	}

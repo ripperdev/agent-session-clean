@@ -31,7 +31,7 @@ func removeSessionFiles(
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		info, err := os.Lstat(path)
+		info, err := lstatPath(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -39,7 +39,7 @@ func removeSessionFiles(
 			errs = append(errs, fmt.Errorf("读取会话文件 %s 失败: %w", path, err))
 			continue
 		}
-		if err := os.Remove(path); err != nil {
+		if err := remove(path); err != nil {
 			errs = append(errs, fmt.Errorf("删除会话文件 %s 失败: %w", path, err))
 			continue
 		}
@@ -52,7 +52,7 @@ func removeSessionFiles(
 
 	for id := range ids {
 		capabilityPath := filepath.Join(home, "tui-thread-reference-capabilities", id)
-		if err := os.Remove(capabilityPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := remove(capabilityPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("删除会话引用文件 %s 失败: %w", capabilityPath, err))
 		}
 	}
@@ -67,7 +67,7 @@ func pruneEmptyParents(start, stop string) {
 	current := cleanAbsolute(start)
 	stop = cleanAbsolute(stop)
 	for current != stop && within(stop, current) {
-		if err := os.Remove(current); err != nil {
+		if err := remove(current); err != nil {
 			return
 		}
 		current = filepath.Dir(current)
@@ -80,7 +80,7 @@ func rewriteJSONLIndex(path, key string, ids map[string]struct{}) (int, error) {
 	}
 
 	for attempt := 0; attempt < 3; attempt++ {
-		before, err := os.Lstat(path)
+		before, err := lstatPath(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, nil
 		}
@@ -94,7 +94,7 @@ func rewriteJSONLIndex(path, key string, ids map[string]struct{}) (int, error) {
 			return 0, fmt.Errorf("%s 不是普通文件", path)
 		}
 
-		data, err := os.ReadFile(path)
+		data, err := readData(path)
 		if err != nil {
 			return 0, err
 		}
@@ -108,13 +108,13 @@ func rewriteJSONLIndex(path, key string, ids map[string]struct{}) (int, error) {
 			return 0, err
 		}
 
-		after, err := os.Stat(path)
+		after, err := statPath(path)
 		if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-			_ = os.Remove(tempPath)
+			_ = remove(tempPath)
 			continue
 		}
-		if err := os.Rename(tempPath, path); err != nil {
-			_ = os.Remove(tempPath)
+		if err := rename(tempPath, path); err != nil {
+			_ = remove(tempPath)
 			return 0, err
 		}
 		return removed, nil
@@ -163,7 +163,7 @@ func filterJSONLLines(data []byte, key string, ids map[string]struct{}) ([]byte,
 
 func writeTempFile(target string, data []byte, mode os.FileMode) (string, error) {
 	dir := filepath.Dir(target)
-	temp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
+	temp, err := createTemp(dir, "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
 		return "", err
 	}
@@ -171,21 +171,21 @@ func writeTempFile(target string, data []byte, mode os.FileMode) (string, error)
 	success := false
 	defer func() {
 		if !success {
-			_ = temp.Close()
-			_ = os.Remove(tempPath)
+			_ = closeTemp(temp)
+			_ = remove(tempPath)
 		}
 	}()
 
-	if err := temp.Chmod(mode); err != nil {
+	if err := chmodTemp(temp, mode); err != nil {
 		return "", err
 	}
-	if _, err := temp.Write(data); err != nil {
+	if _, err := writeTemp(temp, data); err != nil {
 		return "", err
 	}
-	if err := temp.Sync(); err != nil {
+	if err := syncTemp(temp); err != nil {
 		return "", err
 	}
-	if err := temp.Close(); err != nil {
+	if err := closeTemp(temp); err != nil {
 		return "", err
 	}
 	success = true

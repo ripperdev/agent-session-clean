@@ -61,11 +61,11 @@ func (a *app) runClean(options cleanOptions) error {
 	if err != nil {
 		return statusError(2, err)
 	}
-	locations, err := catalog.ResolveLocations(options.codexHome, options.agyHome)
+	locations, err := resolveLocations(options.codexHome, options.agyHome)
 	if err != nil {
 		return statusError(1, err)
 	}
-	cat, err := catalog.Scan(locations)
+	cat, err := scanCatalog(locations)
 	if err != nil {
 		return statusError(1, err)
 	}
@@ -90,7 +90,7 @@ func (a *app) runClean(options cleanOptions) error {
 	selectorUsed := options.selectorUsed()
 
 	if !selectorUsed {
-		if !options.dryRun && !isTerminal(a.stdin) {
+		if !options.dryRun && !isTerminalInput(a.stdin) {
 			return statusError(2, fmt.Errorf(
 				"没有筛选条件且标准输入不是终端；请指定筛选选项，或先使用 --dry-run",
 			))
@@ -131,7 +131,7 @@ func (a *app) runClean(options cleanOptions) error {
 			return nil
 		}
 		if !options.yes {
-			if !isTerminal(a.stdin) {
+			if !isTerminalInput(a.stdin) {
 				return statusError(2, fmt.Errorf("当前不是交互终端，实际清理需要添加 --yes"))
 			}
 			if !confirmClean(reader, a.stdout, len(selected)) {
@@ -142,7 +142,7 @@ func (a *app) runClean(options cleanOptions) error {
 	}
 
 	fmt.Fprintln(a.stdout)
-	result, cleanErr := cleaner.Clean(
+	result, cleanErr := cleanSessions(
 		locations,
 		selected,
 		cleaner.Options{Vacuum: options.vacuum},

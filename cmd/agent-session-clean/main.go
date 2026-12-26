@@ -8,6 +8,8 @@ import (
 
 var version = "0.2.0"
 
+var exitProcess = os.Exit
+
 func main() {
-	os.Exit(cli.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, version))
+	exitProcess(cli.Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, version))
 }

@@ -3,7 +3,6 @@ package catalog
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -29,7 +28,7 @@ var stateDBPattern = regexp.MustCompile(`^state_(\d+)\.sqlite$`)
 
 func loadThreadMetadata(home string) (map[string]threadMeta, []string) {
 	result := make(map[string]threadMeta)
-	entries, err := os.ReadDir(home)
+	entries, err := readDir(home)
 	if err != nil {
 		return result, []string{fmt.Sprintf("读取 Codex 数据目录失败: %v", err)}
 	}
@@ -78,13 +77,13 @@ func loadThreadMetadata(home string) (map[string]threadMeta, []string) {
 }
 
 func readThreadRows(path string) ([]threadMeta, error) {
-	db, err := sqlitex.Open(path, true)
+	db, err := sqliteOpen(path, true)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 
-	columns, err := sqlitex.TableColumns(db, "threads")
+	columns, err := sqliteTableColumns(db, "threads")
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +121,7 @@ func readThreadRows(path string) ([]threadMeta, error) {
 		intColumn("is_pinned") +
 		" FROM threads"
 
-	rows, err := db.Query(query)
+	rows, err := queryThreadRows(db, query)
 	if err != nil {
 		return nil, err
 	}

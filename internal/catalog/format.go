@@ -12,6 +12,8 @@ import (
 	"golang.org/x/term"
 )
 
+var getTerminalSize = term.GetSize
+
 func FormatSize(size int64) string {
 	const unit = 1024
 	if size < unit {
@@ -134,7 +136,7 @@ func sessionFlags(session Session) string {
 
 func terminalWidth(w io.Writer) int {
 	if terminal, ok := w.(interface{ Fd() uintptr }); ok {
-		if columns, _, err := term.GetSize(int(terminal.Fd())); err == nil && columns >= 80 {
+		if columns, _, err := getTerminalSize(int(terminal.Fd())); err == nil && columns >= 80 {
 			return columns
 		}
 	}

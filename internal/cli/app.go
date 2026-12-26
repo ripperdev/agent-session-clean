@@ -68,7 +68,7 @@ func (a *app) run(args []string) int {
 	root := a.newRootCommand()
 	root.SetArgs(args)
 
-	err := root.Execute()
+	err := executeRoot(root)
 	if err == nil {
 		return 0
 	}
