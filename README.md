@@ -21,11 +21,25 @@
 ## 构建
 
 ```bash
-go build -buildvcs=false -o agent-session-clean .
+go build -buildvcs=false -o agent-session-clean ./cmd/agent-session-clean
 ```
 
 SQLite 驱动是纯 Go 实现，不依赖系统 `sqlite3` 命令或 CGO。
 `-buildvcs=false` 可避免在缺少有效 Git 元数据的目录中触发 Go 的版本信息探测。
+
+## 项目结构
+
+```text
+cmd/agent-session-clean/  可执行程序入口与版本号
+internal/cli/             命令解析、输出、筛选选择与交互模式
+internal/catalog/         会话扫描、元数据合并、筛选和表格渲染
+internal/cleaner/         Codex 与 Agy 会话清理实现
+internal/filelock/        跨平台进程与文件锁
+internal/sqlitex/         SQLite 连接和公共操作
+```
+
+命令行解析使用 Cobra，根命令可直接进入交互模式，也可通过 `list`、`clean`、
+`interactive` 和 `version` 子命令调用具体功能。
 
 ## 交互模式
 

@@ -1,87 +1,82 @@
-package main
+package cli
 
 import (
 	"bufio"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
 	"agent-session-clean/internal/catalog"
 	"agent-session-clean/internal/cleaner"
-	"golang.org/x/term"
 )
 
-func runInteractive(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("interactive", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	codexHome := fs.String("codex-home", "", "Codex 数据目录")
-	homeAlias := fs.String("home", "", "兼容旧版参数，等同于 --codex-home")
-	agyHome := fs.String("agy-home", "", "Agy 数据目录")
-	providerRaw := fs.String("provider", "all", "会话来源：all、codex 或 agy")
-	vacuum := fs.Bool("vacuum", false, "每次清理后压缩已修改的 SQLite 数据库")
-	fs.Usage = func() { printInteractiveHelp(io.Discard) }
+func (a *app) newInteractiveCommand() *cobra.Command {
+	options := &interactiveOptions{}
+	command := &cobra.Command{
+		Use:   "interactive",
+		Short: "进入常驻交互模式",
+		Long: `进入常驻交互模式，立即显示全部会话并持续接受清理、刷新和退出命令。
 
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printInteractiveHelp(stdout)
-			return 0
-		}
-		fmt.Fprintf(stderr, "参数错误: %v\n\n", err)
-		printInteractiveHelp(stderr)
-		return 2
+界面会监听终端尺寸变化并按可用宽度重绘。`,
+		Args: noArgs("interactive"),
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return a.runInteractive(*options)
+		},
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "interactive 不接受位置参数: %s\n", strings.Join(fs.Args(), " "))
-		return 2
-	}
-
-	if *codexHome == "" {
-		*codexHome = *homeAlias
-	}
-	locations, err := catalog.ResolveLocations(*codexHome, *agyHome)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	provider, err := catalog.ParseProvider(*providerRaw)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 2
-	}
-	return interactiveLoop(locations, provider, *vacuum, stdin, stdout, stderr)
+	options.bind(command.Flags())
+	return command
 }
 
-func interactiveLoop(
+func (a *app) runInteractive(options interactiveOptions) error {
+	locations, err := catalog.ResolveLocations(options.codexHome, options.agyHome)
+	if err != nil {
+		return statusError(1, err)
+	}
+	provider, err := catalog.ParseProvider(options.provider)
+	if err != nil {
+		return statusError(2, err)
+	}
+	if code := a.interactiveLoop(
+		locations,
+		provider,
+		options.vacuum,
+	); code != 0 {
+		return silentExit(code)
+	}
+	return nil
+}
+
+func (a *app) interactiveLoop(
 	locations catalog.Locations,
 	provider catalog.Provider,
 	vacuum bool,
-	stdin io.Reader,
-	stdout, stderr io.Writer,
 ) int {
-	reader := bufio.NewReader(stdin)
+	reader := bufio.NewReader(a.stdin)
 	input := startLineSource(reader)
 	resize := make(chan os.Signal, 1)
-	terminalOutput := isTerminalOutput(stdout)
+	terminalOutput := isTerminalOutput(a.stdout)
 	stopResize := subscribeResize(resize, terminalOutput)
 	defer stopResize()
 
 	for {
 		cat, err := catalog.Scan(locations)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			fmt.Fprintln(a.stderr, err)
 			return 1
 		}
-		printWarnings(stderr, cat.Warnings)
-		now := time.Now()
+		printWarnings(a.stderr, cat.Warnings)
+		now := a.now()
 		sessions := catalog.Filter{Provider: provider}.Apply(cat.Sessions, now)
 		renderOverview := func(clear bool) {
-			clearTerminal(stdout, terminalOutput && clear)
-			printInteractiveOverview(stdout, locations, sessions, now)
-			printInteractivePrompt(stdout)
+			clearTerminal(a.stdout, terminalOutput && clear)
+			printInteractiveOverview(a.stdout, locations, sessions, now)
+			printInteractivePrompt(a.stdout)
 		}
 		renderOverview(false)
 
@@ -91,11 +86,11 @@ func interactiveLoop(
 			func() { renderOverview(true) },
 		)
 		if err != nil {
-			fmt.Fprintf(stderr, "读取输入失败: %v\n", err)
+			fmt.Fprintf(a.stderr, "读取输入失败: %v\n", err)
 			return 1
 		}
 		if !ok {
-			fmt.Fprintln(stdout, "\n已退出。")
+			fmt.Fprintln(a.stdout, "\n已退出。")
 			return 0
 		}
 		command = strings.TrimSpace(command)
@@ -105,10 +100,10 @@ func interactiveLoop(
 
 		switch strings.ToLower(command) {
 		case "q", "quit", "exit":
-			fmt.Fprintln(stdout, "已退出。")
+			fmt.Fprintln(a.stdout, "已退出。")
 			return 0
 		case "h", "help", "?":
-			printInteractiveCommands(stdout, sessions)
+			printInteractiveCommands(a.stdout, sessions)
 			continue
 		case "r", "refresh":
 			continue
@@ -118,13 +113,13 @@ func interactiveLoop(
 		if strings.EqualFold(command, "a") || strings.EqualFold(command, "all") {
 			selected = interactiveSafeSessions(sessions)
 			if len(selected) == 0 {
-				fmt.Fprintln(stdout, "没有可清理的非活动、非置顶会话。")
+				fmt.Fprintln(a.stdout, "没有可清理的非活动、非置顶会话。")
 				continue
 			}
 		} else {
 			indexes, parseErr := parseSelection(command, len(sessions))
 			if parseErr != nil {
-				fmt.Fprintf(stdout, "输入无效: %v\n", parseErr)
+				fmt.Fprintf(a.stdout, "输入无效: %v\n", parseErr)
 				continue
 			}
 			selected = make([]catalog.Session, 0, len(indexes))
@@ -132,42 +127,42 @@ func interactiveLoop(
 				selected = append(selected, sessions[index])
 			}
 			if protected := interactiveProtectedReason(selected); protected != "" {
-				fmt.Fprintln(stdout, protected)
+				fmt.Fprintln(a.stdout, protected)
 				continue
 			}
 		}
 
 		renderConfirmation := func(clear bool) {
-			clearTerminal(stdout, terminalOutput && clear)
-			printSelectedSessions(stdout, selected)
-			printConfirmationPrompt(stdout, len(selected))
+			clearTerminal(a.stdout, terminalOutput && clear)
+			printSelectedSessions(a.stdout, selected)
+			printConfirmationPrompt(a.stdout, len(selected))
 		}
 		renderConfirmation(false)
 		confirmed, err := waitForConfirmation(input, resize, func() {
 			renderConfirmation(true)
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "读取确认失败: %v\n", err)
+			fmt.Fprintf(a.stderr, "读取确认失败: %v\n", err)
 			return 1
 		}
 		if !confirmed {
-			fmt.Fprintln(stdout, "已取消，未修改任何文件。")
+			fmt.Fprintln(a.stdout, "已取消，未修改任何文件。")
 			continue
 		}
 
-		fmt.Fprintln(stdout)
+		fmt.Fprintln(a.stdout)
 		result, cleanErr := cleaner.Clean(
 			locations,
 			selected,
 			cleaner.Options{Vacuum: vacuum},
-			stdout,
+			a.stdout,
 		)
-		printCleanResult(stdout, result, vacuum)
-		printWarnings(stderr, result.Warnings)
+		printCleanResult(a.stdout, result, vacuum)
+		printWarnings(a.stderr, result.Warnings)
 		if cleanErr != nil {
-			fmt.Fprintf(stderr, "清理未完整完成: %v\n", cleanErr)
+			fmt.Fprintf(a.stderr, "清理未完整完成: %v\n", cleanErr)
 		} else {
-			fmt.Fprintf(stdout, "\n已清理 %d 个会话，列表即将刷新。\n", result.Sessions)
+			fmt.Fprintf(a.stdout, "\n已清理 %d 个会话，列表即将刷新。\n", result.Sessions)
 		}
 	}
 }
@@ -245,7 +240,12 @@ func waitForConfirmation(
 	}
 }
 
-func printInteractiveOverview(w io.Writer, locations catalog.Locations, sessions []catalog.Session, now time.Time) {
+func printInteractiveOverview(
+	w io.Writer,
+	locations catalog.Locations,
+	sessions []catalog.Session,
+	now time.Time,
+) {
 	active := 0
 	pinned := 0
 	cleanable := 0
@@ -358,19 +358,4 @@ func printInteractiveCommands(w io.Writer, sessions []catalog.Session) {
 
 活动会话和置顶会话不会通过交互命令被清理。
 `, cleanable)
-}
-
-func printInteractiveHelp(w io.Writer) {
-	fmt.Fprintln(w, `用法:
-  agent-session-clean
-  agent-session-clean interactive [选项]
-
-进入后立即显示全部会话，并持续接受清理、刷新和退出命令。
-
-选项:
-  --codex-home DIR  Codex 数据目录
-  --agy-home DIR    Agy 数据目录
-  --provider NAME   会话来源：all、codex 或 agy
-  --vacuum          每次清理后压缩已修改的 SQLite 数据库
-  -h, --help        显示帮助`)
 }

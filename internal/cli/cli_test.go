@@ -1,7 +1,8 @@
-package main
+package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,10 @@ import (
 	"testing"
 	"time"
 )
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return Run(args, stdin, stdout, stderr, "test")
+}
 
 func TestParseSelection(t *testing.T) {
 	t.Parallel()
@@ -224,5 +229,78 @@ func TestInteractiveCommandRedrawsOnResize(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("command reader did not return after input")
+	}
+}
+
+func TestRunVersionForms(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{{"--version"}, {"-v"}, {"version"}} {
+		var stdout, stderr bytes.Buffer
+		exitCode := run(args, strings.NewReader(""), &stdout, &stderr)
+		if exitCode != 0 {
+			t.Fatalf("run(%v) exit code = %d, stderr = %s", args, exitCode, stderr.String())
+		}
+		if got := stdout.String(); got != "agent-session-clean test\n" {
+			t.Fatalf("run(%v) stdout = %q", args, got)
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("run(%v) stderr = %q", args, stderr.String())
+		}
+	}
+}
+
+func TestRunCommandHelp(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"--help"}, want: "agent-session-clean clean"},
+		{args: []string{"list", "--help"}, want: "agent-session-clean list [flags]"},
+		{args: []string{"clean", "--help"}, want: "--dry-run"},
+		{args: []string{"interactive", "--help"}, want: "agent-session-clean interactive [flags]"},
+	}
+	for _, test := range tests {
+		var stdout, stderr bytes.Buffer
+		exitCode := run(test.args, strings.NewReader(""), &stdout, &stderr)
+		if exitCode != 0 {
+			t.Fatalf("run(%v) exit code = %d, stderr = %s", test.args, exitCode, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), test.want) {
+			t.Fatalf("run(%v) output missing %q:\n%s", test.args, test.want, stdout.String())
+		}
+		if stderr.Len() != 0 {
+			t.Fatalf("run(%v) stderr = %q", test.args, stderr.String())
+		}
+	}
+}
+
+func TestRunRejectsInvalidArguments(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		args       []string
+		wantStderr string
+	}{
+		{args: []string{"clean", "--keep", "-1"}, wantStderr: "--keep 不能为负数"},
+		{args: []string{"list", "--limit", "-1"}, wantStderr: "--limit 不能为负数"},
+		{args: []string{"clean", "--yes"}, wantStderr: "--yes 不能在没有筛选条件时使用"},
+		{args: []string{"list", "unexpected"}, wantStderr: "list 不接受位置参数"},
+		{args: []string{"--unknown"}, wantStderr: "unknown flag: --unknown"},
+	}
+	for _, test := range tests {
+		var stdout, stderr bytes.Buffer
+		exitCode := run(test.args, strings.NewReader(""), &stdout, &stderr)
+		if exitCode != 2 {
+			t.Fatalf("run(%v) exit code = %d, want 2", test.args, exitCode)
+		}
+		if !strings.Contains(stderr.String(), test.wantStderr) {
+			t.Fatalf("run(%v) stderr missing %q:\n%s", test.args, test.wantStderr, stderr.String())
+		}
+		if stdout.Len() != 0 {
+			t.Fatalf("run(%v) stdout = %q", test.args, stdout.String())
+		}
 	}
 }
