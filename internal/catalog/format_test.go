@@ -101,6 +101,10 @@ func TestWriteTableWidthsAndFlags(t *testing.T) {
 			if width == "150" && !strings.Contains(output, "目录") {
 				t.Fatalf("wide table missing CWD column:\n%s", output)
 			}
+			if !strings.Contains(output, "019a0000") ||
+				strings.Contains(output, "019a0000-0000-7000-8000-000000000001") {
+				t.Fatalf("table did not use a short full-width ID:\n%s", output)
+			}
 			if width != "150" && strings.Contains(output, "目录") {
 				t.Fatalf("narrow table contains CWD column:\n%s", output)
 			}

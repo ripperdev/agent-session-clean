@@ -11,6 +11,8 @@ type Provider string
 const (
 	ProviderCodex Provider = "codex"
 	ProviderAgy   Provider = "agy"
+
+	shortIDLength = 8
 )
 
 func (p Provider) Label() string {
@@ -77,4 +79,12 @@ func (s Session) DisplayTitle() string {
 		return s.Title
 	}
 	return "(untitled)"
+}
+
+func (s Session) ShortID() string {
+	runes := []rune(s.ID)
+	if len(runes) <= shortIDLength {
+		return s.ID
+	}
+	return string(runes[:shortIDLength])
 }

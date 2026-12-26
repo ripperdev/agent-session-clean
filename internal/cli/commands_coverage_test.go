@@ -93,13 +93,14 @@ func TestListCommandCoverageBranches(t *testing.T) {
 	})
 
 	t.Run("json output", func(t *testing.T) {
+		const jsonID = "019a0004-0000-7000-8000-000000000461"
 		replaceCLIDependency(t, &resolveLocations, func(string, string) (catalog.Locations, error) {
 			return locations, nil
 		})
 		replaceCLIDependency(t, &scanCatalog, func(catalog.Locations) (catalog.Catalog, error) {
 			return catalog.Catalog{Sessions: []catalog.Session{{
 				Provider: catalog.ProviderCodex,
-				ID:       "json",
+				ID:       jsonID,
 				Title:    "JSON",
 				Size:     12,
 			}}}, nil
@@ -115,7 +116,7 @@ func TestListCommandCoverageBranches(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
 			t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
 		}
-		if output.Shown != 1 || len(output.Sessions) != 1 || output.Sessions[0].ID != "json" {
+		if output.Shown != 1 || len(output.Sessions) != 1 || output.Sessions[0].ID != jsonID {
 			t.Fatalf("JSON output = %+v", output)
 		}
 	})

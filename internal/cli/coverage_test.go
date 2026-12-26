@@ -241,13 +241,21 @@ func TestInteractiveDisplayHelpers(t *testing.T) {
 
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	locations := catalog.Locations{CodexHome: "/codex", AgyHome: "/agy"}
+	const (
+		activeID = "019a0001-0000-7000-8000-000000000451"
+		pinnedID = "019a0002-0000-7000-8000-000000000452"
+		safeID   = "019a0003-0000-7000-8000-000000000453"
+	)
 	sessions := []catalog.Session{
-		{Provider: catalog.ProviderCodex, ID: "active", Active: true},
-		{Provider: catalog.ProviderAgy, ID: "pinned", Pinned: true},
-		{Provider: catalog.ProviderCodex, ID: "safe", Size: 10},
+		{Provider: catalog.ProviderCodex, ID: activeID, Active: true},
+		{Provider: catalog.ProviderAgy, ID: pinnedID, Pinned: true},
+		{Provider: catalog.ProviderCodex, ID: safeID, Size: 10},
 	}
 	var out bytes.Buffer
 	printInteractiveOverview(&out, locations, catalog.ProviderCodex, sessions, now)
+	if strings.Contains(out.String(), activeID) || !strings.Contains(out.String(), "019a0001") {
+		t.Fatalf("interactive overview did not shorten ID:\n%s", out.String())
+	}
 	empty := out.Len()
 	printInteractiveOverview(&out, locations, "", nil, now)
 	if out.Len() <= empty || !strings.Contains(out.String(), "当前没有本地") {
@@ -259,14 +267,23 @@ func TestInteractiveDisplayHelpers(t *testing.T) {
 	}
 	clearTerminal(&out, false)
 	printInteractiveCommands(&out, sessions, catalog.ProviderAgy)
+	printSelectedSessions(&out, sessions[2:])
+	if strings.Contains(out.String(), activeID) || strings.Contains(out.String(), pinnedID) ||
+		strings.Contains(out.String(), safeID) || !strings.Contains(out.String(), "019a0003") {
+		t.Fatalf("interactive selection output contained a full ID:\n%s", out.String())
+	}
 	if got := len(interactiveSafeSessions(sessions)); got != 1 {
 		t.Fatalf("safe session count = %d", got)
 	}
 	if got := interactiveProtectedReason(sessions[:1]); !strings.Contains(got, "活动") {
 		t.Fatalf("active protected reason = %q", got)
+	} else if strings.Contains(got, activeID) || !strings.Contains(got, "019a0001") {
+		t.Fatalf("active protected reason did not shorten ID = %q", got)
 	}
 	if got := interactiveProtectedReason(sessions[1:2]); !strings.Contains(got, "置顶") {
 		t.Fatalf("pinned protected reason = %q", got)
+	} else if strings.Contains(got, pinnedID) || !strings.Contains(got, "019a0002") {
+		t.Fatalf("pinned protected reason did not shorten ID = %q", got)
 	}
 	if got := interactiveProtectedReason(sessions[2:]); got != "" {
 		t.Fatalf("safe protected reason = %q", got)

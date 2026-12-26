@@ -51,10 +51,9 @@ func FormatAge(then, now time.Time) string {
 func WriteTable(w io.Writer, sessions []Session, now time.Time) {
 	width := terminalWidth(w)
 	showCWD := width >= 140
-	idWidth := 36
+	const idWidth = shortIDLength
 	flagWidth := 19
 	if width < 110 {
-		idWidth = 8
 		flagWidth = 8
 	} else if width < 140 {
 		flagWidth = 10
@@ -104,7 +103,7 @@ func WriteTable(w io.Writer, sessions []Session, now time.Time) {
 			pad(FormatSize(session.Size), sizeWidth),
 			pad(session.UpdatedAt.Local().Format("2006-01-02 15:04"), updateWidth),
 			pad(FormatAge(session.UpdatedAt, now), ageWidth),
-			pad(session.ID, idWidth),
+			pad(session.ShortID(), idWidth),
 			pad(session.DisplayTitle(), titleWidth),
 		}
 		if showCWD {

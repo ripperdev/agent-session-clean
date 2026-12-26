@@ -331,9 +331,9 @@ func interactiveProtectedReason(sessions []catalog.Session) string {
 	pinned := make([]string, 0)
 	for _, session := range sessions {
 		if session.Active {
-			active = append(active, session.ID)
+			active = append(active, session.ShortID())
 		} else if session.Pinned {
-			pinned = append(pinned, session.ID)
+			pinned = append(pinned, session.ShortID())
 		}
 	}
 	if len(active) > 0 {
@@ -353,7 +353,7 @@ func printSelectedSessions(w io.Writer, sessions []catalog.Session) {
 			w,
 			"  [%s] %s  %s  %s\n",
 			session.Provider.Label(),
-			session.ID,
+			session.ShortID(),
 			catalog.FormatSize(session.Size),
 			session.DisplayTitle(),
 		)

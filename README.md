@@ -96,6 +96,9 @@ internal/sqlitex/         SQLite 连接和公共操作
 ./agent-session-clean list --json
 ```
 
+终端表格、交互确认和保护提示只显示会话 ID 的前 8 位；`--id` 筛选和 JSON
+输出仍使用完整 ID。
+
 先预览再清理：
 
 ```bash
@@ -136,7 +139,7 @@ internal/sqlitex/         SQLite 连接和公共操作
 | `--home DIR` | 兼容旧版参数，等同于 `--codex-home` |
 | `--older-than AGE` | 最后活动时间早于指定时长，如 `12h`、`30d`、`1w2d` |
 | `--larger-than SIZE` | 会话数据大于指定大小，如 `100MB`、`10MiB` |
-| `--id ID` | 按会话 ID 精确匹配，可重复或逗号分隔 |
+| `--id ID` | 按完整会话 ID 精确匹配，可重复或逗号分隔 |
 | `--cwd DIR` | 按工作目录精确匹配 |
 | `--match TEXT` | 在来源、ID、标题、名称、工作目录中不区分大小写匹配 |
 | `--keep N` | 保护匹配结果中最新的 N 个会话 |

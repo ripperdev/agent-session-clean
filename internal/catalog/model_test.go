@@ -61,6 +61,21 @@ func TestSessionDisplayTitle(t *testing.T) {
 	}
 }
 
+func TestSessionShortID(t *testing.T) {
+	t.Parallel()
+
+	const fullID = "019a0000-0000-7000-8000-000000000001"
+	if got := (Session{ID: fullID}).ShortID(); got != "019a0000" {
+		t.Fatalf("ShortID full = %q", got)
+	}
+	if got := (Session{ID: "short"}).ShortID(); got != "short" {
+		t.Fatalf("ShortID short = %q", got)
+	}
+	if got := (Session{ID: "你好世界一二三四五六"}).ShortID(); got != "你好世界一二三四" {
+		t.Fatalf("ShortID unicode = %q", got)
+	}
+}
+
 func TestUnixMillis(t *testing.T) {
 	t.Parallel()
 
