@@ -30,6 +30,7 @@ func (a *app) newCleanCommand() *cobra.Command {
 		Short: "永久清理选中的会话",
 		Long: `永久清理选中的 Codex 与 Agy 会话及其本地索引。
 
+可用 --agent codex、--agent agy 或 --agent all 按 Agent 筛选。
 不提供筛选条件时，会列出可清理会话并接受 1,3-5 或 all 这样的选择。
 活动中的 Codex 或 Agy 会话始终受保护，不会被清理。`,
 		Args: noArgs("clean"),

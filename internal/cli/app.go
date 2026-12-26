@@ -103,7 +103,7 @@ func (a *app) newRootCommand() *cobra.Command {
 
 同时读取会话文件与对应索引，避免只删除正文后留下失效记录。`,
 		Example: `  agent-session-clean
-  agent-session-clean --provider agy --vacuum
+  agent-session-clean --agent agy --vacuum
   agent-session-clean list --larger-than 10MB --match rust
   agent-session-clean clean --older-than 30d --dry-run`,
 		Args: noArgs("agent-session-clean"),

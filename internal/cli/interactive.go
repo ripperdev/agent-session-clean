@@ -54,7 +54,7 @@ func (a *app) runInteractive(options interactiveOptions) error {
 
 func (a *app) interactiveLoop(
 	locations catalog.Locations,
-	provider catalog.Provider,
+	agentFilter catalog.Provider,
 	vacuum bool,
 ) int {
 	reader := bufio.NewReader(a.stdin)
@@ -72,11 +72,11 @@ func (a *app) interactiveLoop(
 		}
 		printWarnings(a.stderr, cat.Warnings)
 		now := a.now()
-		sessions := catalog.Filter{Provider: provider}.Apply(cat.Sessions, now)
+		sessions := catalog.Filter{Provider: agentFilter}.Apply(cat.Sessions, now)
 		renderOverview := func(clear bool) {
 			clearTerminal(a.stdout, terminalOutput && clear)
-			printInteractiveOverview(a.stdout, locations, sessions, now)
-			printInteractivePrompt(a.stdout)
+			printInteractiveOverview(a.stdout, locations, agentFilter, sessions, now)
+			printInteractivePrompt(a.stdout, agentFilter)
 		}
 		renderOverview(false)
 
@@ -97,13 +97,21 @@ func (a *app) interactiveLoop(
 		if command == "" {
 			continue
 		}
+		if nextFilter, handled := applyInteractiveAgentCommand(
+			command,
+			agentFilter,
+			a.stdout,
+		); handled {
+			agentFilter = nextFilter
+			continue
+		}
 
 		switch strings.ToLower(command) {
 		case "q", "quit", "exit":
 			fmt.Fprintln(a.stdout, "已退出。")
 			return 0
 		case "h", "help", "?":
-			printInteractiveCommands(a.stdout, sessions)
+			printInteractiveCommands(a.stdout, sessions, agentFilter)
 			continue
 		case "r", "refresh":
 			continue
@@ -243,6 +251,7 @@ func waitForConfirmation(
 func printInteractiveOverview(
 	w io.Writer,
 	locations catalog.Locations,
+	agentFilter catalog.Provider,
 	sessions []catalog.Session,
 	now time.Time,
 ) {
@@ -265,8 +274,9 @@ func printInteractiveOverview(
 
 	fmt.Fprintf(
 		w,
-		"\n%s\n共 %d 个会话（Codex %d，Agy %d），可清理 %d 个，活动 %d 个，置顶 %d 个，合计 %s。\n\n",
+		"\n%s\nAgent 筛选: %s\n共 %d 个会话（Codex %d，Agy %d），可清理 %d 个，活动 %d 个，置顶 %d 个，合计 %s。\n\n",
 		formatLocations(locations),
+		formatAgentFilter(agentFilter),
 		len(sessions),
 		byProvider[catalog.ProviderCodex],
 		byProvider[catalog.ProviderAgy],
@@ -282,8 +292,12 @@ func printInteractiveOverview(
 	catalog.WriteTable(w, sessions, now)
 }
 
-func printInteractivePrompt(stdout io.Writer) {
-	fmt.Fprint(stdout, "\n序号(1,3-5) | a 可清理 | r 刷新 | h 帮助 | q 退出 > ")
+func printInteractivePrompt(stdout io.Writer, agentFilter catalog.Provider) {
+	fmt.Fprintf(
+		stdout,
+		"\n[%s] 序号(1,3-5) | agent 筛选 | a 可清理 | r 刷新 | h 帮助 | q 退出 > ",
+		formatAgentFilter(agentFilter),
+	)
 }
 
 func printConfirmationPrompt(stdout io.Writer, count int) {
@@ -346,16 +360,56 @@ func printSelectedSessions(w io.Writer, sessions []catalog.Session) {
 	}
 }
 
-func printInteractiveCommands(w io.Writer, sessions []catalog.Session) {
+func printInteractiveCommands(
+	w io.Writer,
+	sessions []catalog.Session,
+	agentFilter catalog.Provider,
+) {
 	cleanable := len(interactiveSafeSessions(sessions))
 	fmt.Fprintf(w, `
 交互命令:
-  1,3-5    选择一个或多个会话序号后确认清理
-  all / a  选择全部 %d 个非活动、非置顶会话
-  r        重新扫描会话目录
-  h        显示本帮助
-  q        退出
+  agent NAME  按 Agent 筛选：all、codex 或 agy
+  1,3-5       选择一个或多个会话序号后确认清理
+  all / a     选择全部 %d 个非活动、非置顶会话
+  r           重新扫描会话目录
+  h           显示本帮助
+  q           退出
 
+当前 Agent 筛选: %s
 活动会话和置顶会话不会通过交互命令被清理。
-`, cleanable)
+`, cleanable, formatAgentFilter(agentFilter))
+}
+
+func applyInteractiveAgentCommand(
+	command string,
+	current catalog.Provider,
+	stdout io.Writer,
+) (catalog.Provider, bool) {
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(command)))
+	if len(fields) == 0 || fields[0] != "agent" {
+		return current, false
+	}
+	if len(fields) != 2 {
+		fmt.Fprintf(
+			stdout,
+			"当前 Agent 筛选: %s\n用法: agent all | codex | agy\n",
+			formatAgentFilter(current),
+		)
+		return current, true
+	}
+
+	next, err := catalog.ParseProvider(fields[1])
+	if err != nil {
+		fmt.Fprintf(stdout, "输入无效: %v\n", err)
+		return current, true
+	}
+	fmt.Fprintf(stdout, "已切换 Agent 筛选: %s。\n", formatAgentFilter(next))
+	return next, true
+}
+
+func formatAgentFilter(provider catalog.Provider) string {
+	if provider == "" {
+		return "all"
+	}
+	return string(provider)
 }

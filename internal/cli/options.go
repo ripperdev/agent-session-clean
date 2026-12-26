@@ -47,7 +47,7 @@ func (o *filterOptions) bind(flags *pflag.FlagSet) {
 		"Codex 数据目录，默认使用 $CODEX_HOME 或 ~/.codex",
 		"Agy 数据目录，默认使用 AGY_HOME 或 ~/.gemini/antigravity-cli",
 	)
-	flags.StringVar(&o.provider, "provider", "all", "会话来源：all、codex 或 agy")
+	bindAgentFlag(flags, &o.provider)
 	flags.StringVar(&o.olderThan, "older-than", "", "仅选择最后活动时间早于该时长的会话，例如 30d、12h")
 	flags.StringVar(&o.largerThan, "larger-than", "", "仅选择会话数据大于该大小的项，例如 100MB、10MiB")
 	flags.Var(&o.ids, "id", "按会话 ID 精确选择，可重复或使用逗号分隔")
@@ -107,6 +107,11 @@ func (o *interactiveOptions) bind(flags *pflag.FlagSet) {
 		"Codex 数据目录，默认使用 $CODEX_HOME 或 ~/.codex",
 		"Agy 数据目录，默认使用 AGY_HOME 或 ~/.gemini/antigravity-cli",
 	)
-	flags.StringVar(&o.provider, "provider", "all", "会话来源：all、codex 或 agy")
+	bindAgentFlag(flags, &o.provider)
 	flags.BoolVar(&o.vacuum, "vacuum", false, "每次清理后压缩已修改的 SQLite 数据库")
+}
+
+func bindAgentFlag(flags *pflag.FlagSet, target *string) {
+	flags.StringVar(target, "agent", "all", "按 Agent 筛选：all、codex 或 agy")
+	flags.StringVar(target, "provider", "all", "兼容旧版参数，等同于 --agent")
 }

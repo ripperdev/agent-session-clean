@@ -140,7 +140,7 @@ func TestRunWithoutArgsStartsInteractiveMode(t *testing.T) {
 	}
 }
 
-func TestRunCleanAgyProvider(t *testing.T) {
+func TestRunCleanAgyAgentFilter(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("AGY_CONVERSATION_ID", "")
 
@@ -170,7 +170,7 @@ func TestRunCleanAgyProvider(t *testing.T) {
 			"clean",
 			"--codex-home", codexHome,
 			"--agy-home", agyHome,
-			"--provider", "agy",
+			"--agent", "agy",
 			"--id", id,
 			"--yes",
 		},
@@ -303,4 +303,155 @@ func TestRunRejectsInvalidArguments(t *testing.T) {
 			t.Fatalf("run(%v) stdout = %q", test.args, stdout.String())
 		}
 	}
+}
+
+func TestRunListFiltersByAgent(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("AGY_CONVERSATION_ID", "")
+
+	codexHome, agyHome, codexTitle, agyTitle := prepareAgentFilterFixture(t)
+	tests := []struct {
+		name string
+		args []string
+		want string
+		deny string
+	}{
+		{
+			name: "agent codex",
+			args: []string{"list", "--codex-home", codexHome, "--agy-home", agyHome, "--agent", "codex"},
+			want: codexTitle,
+			deny: agyTitle,
+		},
+		{
+			name: "agent agy",
+			args: []string{"list", "--codex-home", codexHome, "--agy-home", agyHome, "--agent", "agy"},
+			want: agyTitle,
+			deny: codexTitle,
+		},
+		{
+			name: "legacy provider alias",
+			args: []string{"list", "--codex-home", codexHome, "--agy-home", agyHome, "--provider", "codex"},
+			want: codexTitle,
+			deny: agyTitle,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			exitCode := run(test.args, strings.NewReader(""), &stdout, &stderr)
+			if exitCode != 0 {
+				t.Fatalf("exit code = %d, stderr = %s", exitCode, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), test.want) {
+				t.Fatalf("output missing %q:\n%s", test.want, stdout.String())
+			}
+			if strings.Contains(stdout.String(), test.deny) {
+				t.Fatalf("output unexpectedly contains %q:\n%s", test.deny, stdout.String())
+			}
+		})
+	}
+}
+
+func TestRunInteractiveAgentFilter(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("AGY_CONVERSATION_ID", "")
+
+	codexHome, agyHome, codexTitle, agyTitle := prepareAgentFilterFixture(t)
+
+	t.Run("startup flag", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		exitCode := run(
+			[]string{
+				"--codex-home", codexHome,
+				"--agy-home", agyHome,
+				"--agent", "codex",
+			},
+			strings.NewReader("q\n"),
+			&stdout,
+			&stderr,
+		)
+		if exitCode != 0 {
+			t.Fatalf("exit code = %d, stderr = %s", exitCode, stderr.String())
+		}
+		output := stdout.String()
+		if !strings.Contains(output, "Agent 筛选: codex") || !strings.Contains(output, codexTitle) {
+			t.Fatalf("Codex filter was not applied:\n%s", output)
+		}
+		if strings.Contains(output, agyTitle) {
+			t.Fatalf("Codex filter displayed Agy session:\n%s", output)
+		}
+	})
+
+	t.Run("interactive switch", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		exitCode := run(
+			[]string{"--codex-home", codexHome, "--agy-home", agyHome},
+			strings.NewReader("agent agy\nq\n"),
+			&stdout,
+			&stderr,
+		)
+		if exitCode != 0 {
+			t.Fatalf("exit code = %d, stderr = %s", exitCode, stderr.String())
+		}
+		const marker = "已切换 Agent 筛选: agy。"
+		output := stdout.String()
+		position := strings.Index(output, marker)
+		if position < 0 {
+			t.Fatalf("switch marker missing:\n%s", output)
+		}
+		afterSwitch := output[position+len(marker):]
+		if !strings.Contains(afterSwitch, "Agent 筛选: agy") ||
+			!strings.Contains(afterSwitch, agyTitle) {
+			t.Fatalf("Agy filter was not applied after switch:\n%s", afterSwitch)
+		}
+		if strings.Contains(afterSwitch, codexTitle) {
+			t.Fatalf("Codex session remained after switching to Agy:\n%s", afterSwitch)
+		}
+	})
+}
+
+func prepareAgentFilterFixture(
+	t *testing.T,
+) (codexHome, agyHome, codexTitle, agyTitle string) {
+	t.Helper()
+
+	root := t.TempDir()
+	codexHome = filepath.Join(root, "codex")
+	agyHome = filepath.Join(root, "agy")
+	codexTitle = "Unique Codex Agent filter prompt"
+	agyTitle = "Unique Agy Agent filter prompt"
+
+	const (
+		codexID = "019a0000-0000-7000-8000-000000000061"
+		agyID   = "019a0000-0000-7000-8000-000000000062"
+	)
+	codexSession := filepath.Join(
+		codexHome,
+		"sessions",
+		"2026",
+		"12",
+		"26",
+		"rollout-"+codexID+".jsonl",
+	)
+	if err := os.MkdirAll(filepath.Dir(codexSession), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Join([]string{
+		`{"timestamp":"2026-12-26T10:00:00Z","type":"session_meta","payload":{"id":"` + codexID + `","cwd":"/work/codex","timestamp":"2026-12-26T10:00:00Z"}}`,
+		`{"timestamp":"2026-12-26T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + codexTitle + `"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(codexSession, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agyMetadata := filepath.Join(agyHome, "cache", "conversation_metadata.json")
+	if err := os.MkdirAll(filepath.Dir(agyMetadata), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	metadata := `{"conversations":{"` + agyID + `":{"summary":{"ID":"` + agyID +
+		`","Title":"` + agyTitle + `","UpdatedAt":"2026-12-25T10:00:00Z"}}}}`
+	if err := os.WriteFile(agyMetadata, []byte(metadata), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return codexHome, agyHome, codexTitle, agyTitle
 }

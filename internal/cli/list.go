@@ -23,6 +23,7 @@ func (a *app) newListCommand() *cobra.Command {
 		Short: "列出 Codex 与 Agy 会话",
 		Long: `列出 Codex 与 Agy 会话、大小、来源、活动状态和工作目录。
 
+可用 --agent codex、--agent agy 或 --agent all 按 Agent 筛选。
 SIZE 支持 B、KB/MB/GB/TB（十进制）和 KiB/MiB/GiB/TiB（二进制）。
 AGE 支持组合单位，例如 1w2d、36h。`,
 		Args: noArgs("list"),

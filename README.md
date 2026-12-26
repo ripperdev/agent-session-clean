@@ -10,7 +10,7 @@
 ## 功能
 
 - 直接运行即进入常驻交互模式，立即显示 Codex 与 Agy 的全部会话
-- 按来源、年龄、大小、ID、工作目录和关键词筛选
+- 按 Agent（Codex/Agy）、年龄、大小、ID、工作目录和关键词筛选
 - 交互选择序号或按条件批量清理
 - 通过会话锁、活动状态和置顶状态保护重要会话
 - 同时清理会话正文、JSON/JSONL 索引、缓存和关联 SQLite 记录
@@ -53,6 +53,7 @@ internal/sqlitex/         SQLite 连接和公共操作
 
 - `1` 或 `1,3-5`：选择对应序号的会话，确认后永久清理
 - `all` 或 `a`：选择全部非活动、非置顶会话
+- `agent codex`、`agent agy` 或 `agent all`：切换 Agent 筛选并立即刷新
 - `r`：重新扫描并刷新列表
 - `h`：查看交互帮助
 - `q`：退出
@@ -62,8 +63,8 @@ internal/sqlitex/         SQLite 连接和公共操作
 指定来源或数据目录：
 
 ```bash
-./agent-session-clean --provider agy
-./agent-session-clean --provider codex --vacuum
+./agent-session-clean --agent agy
+./agent-session-clean --agent codex --vacuum
 ./agent-session-clean --agy-home /path/to/antigravity-cli
 ```
 
@@ -71,8 +72,8 @@ internal/sqlitex/         SQLite 连接和公共操作
 
 ```bash
 ./agent-session-clean list
-./agent-session-clean list --provider codex
-./agent-session-clean list --provider agy
+./agent-session-clean list --agent codex
+./agent-session-clean list --agent agy
 ./agent-session-clean list --larger-than 50MB
 ./agent-session-clean list --older-than 30d
 ./agent-session-clean list --cwd "$HOME/code/src/demo"
@@ -84,8 +85,8 @@ internal/sqlitex/         SQLite 连接和公共操作
 
 ```bash
 ./agent-session-clean clean --older-than 30d --dry-run
-./agent-session-clean clean --provider agy --larger-than 10MB --dry-run
-./agent-session-clean clean --provider codex --larger-than 100MB --dry-run
+./agent-session-clean clean --agent agy --larger-than 10MB --dry-run
+./agent-session-clean clean --agent codex --larger-than 100MB --dry-run
 ```
 
 实际清理：
@@ -95,7 +96,7 @@ internal/sqlitex/         SQLite 连接和公共操作
 ./agent-session-clean clean --older-than 30d --yes
 
 # 只清理 Agy 会话
-./agent-session-clean clean --provider agy --older-than 30d --yes
+./agent-session-clean clean --agent agy --older-than 30d --yes
 
 # 清理超过 100MB 的会话，保护最新 5 个，并压缩数据库
 ./agent-session-clean clean --larger-than 100MB --keep 5 --vacuum
@@ -113,7 +114,8 @@ internal/sqlitex/         SQLite 连接和公共操作
 
 | 参数 | 说明 |
 | --- | --- |
-| `--provider NAME` | 会话来源：`all`、`codex` 或 `agy` |
+| `--agent NAME` | 按 Agent 筛选：`all`、`codex` 或 `agy` |
+| `--provider NAME` | 兼容旧版参数，等同于 `--agent` |
 | `--codex-home DIR` | Codex 数据目录，默认使用 `$CODEX_HOME` 或 `~/.codex` |
 | `--agy-home DIR` | Agy 数据目录，默认使用 `$AGY_HOME` 或 `~/.gemini/antigravity-cli` |
 | `--home DIR` | 兼容旧版参数，等同于 `--codex-home` |
