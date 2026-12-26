@@ -1,0 +1,228 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseSelection(t *testing.T) {
+	t.Parallel()
+
+	got, err := parseSelection("1, 3-5，3", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{0, 2, 3, 4}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseSelection = %v, want %v", got, want)
+	}
+
+	got, err = parseSelection("all", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []int{0, 1, 2}) {
+		t.Fatalf("parseSelection(all) = %v", got)
+	}
+
+	for _, input := range []string{"", "0", "7", "4-2", "1-9", "abc"} {
+		if _, err := parseSelection(input, 6); err == nil {
+			t.Fatalf("parseSelection(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
+func TestRunCleanDryRunAndConfirmedDelete(t *testing.T) {
+	home := t.TempDir()
+	emptyAgy := filepath.Join(home, "missing-agy")
+	const id = "019a0000-0000-7000-8000-000000000020"
+	sessionPath := filepath.Join(home, "sessions", "2026", "12", "26", "rollout-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Join([]string{
+		`{"timestamp":"2026-12-26T10:00:00Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"/work/demo","timestamp":"2026-12-26T10:00:00Z"}}`,
+		`{"timestamp":"2026-12-26T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"demo prompt"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(sessionPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	exitCode := run(
+		[]string{"clean", "--home", home, "--agy-home", emptyAgy, "--id", id, "--dry-run"},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+	)
+	if exitCode != 0 {
+		t.Fatalf("dry-run exit code = %d, stderr = %s", exitCode, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "[DRY-RUN]") {
+		t.Fatalf("dry-run output missing marker:\n%s", stdout.String())
+	}
+	if _, err := os.Stat(sessionPath); err != nil {
+		t.Fatalf("dry-run removed session file: %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	exitCode = run(
+		[]string{"clean", "--home", home, "--agy-home", emptyAgy, "--id", id, "--yes"},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+	)
+	if exitCode != 0 {
+		t.Fatalf("clean exit code = %d, stderr = %s\nstdout:\n%s", exitCode, stderr.String(), stdout.String())
+	}
+	if _, err := os.Stat(sessionPath); !os.IsNotExist(err) {
+		t.Fatalf("expected session file to be removed, stat error = %v", err)
+	}
+	if !strings.Contains(stdout.String(), "清理结果") {
+		t.Fatalf("clean output missing summary:\n%s", stdout.String())
+	}
+}
+
+func TestRunWithoutArgsStartsInteractiveMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("AGY_HOME", filepath.Join(home, "missing-agy"))
+
+	const id = "019a0000-0000-7000-8000-000000000030"
+	sessionPath := filepath.Join(home, "sessions", "2026", "12", "26", "rollout-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Join([]string{
+		`{"timestamp":"2026-12-26T10:00:00Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"/work/demo","timestamp":"2026-12-26T10:00:00Z"}}`,
+		`{"timestamp":"2026-12-26T10:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"interactive prompt"}]}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(sessionPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	exitCode := run(
+		nil,
+		strings.NewReader("1\nyes\nq\n"),
+		&stdout,
+		&stderr,
+	)
+	if exitCode != 0 {
+		t.Fatalf("interactive exit code = %d, stderr = %s\nstdout:\n%s", exitCode, stderr.String(), stdout.String())
+	}
+	output := stdout.String()
+	if !strings.Contains(output, "interactive prompt") {
+		t.Fatalf("interactive mode did not display session immediately:\n%s", output)
+	}
+	if strings.Count(output, "Codex 数据目录:") != 2 {
+		t.Fatalf("interactive mode did not refresh after cleanup:\n%s", output)
+	}
+	if !strings.Contains(output, "清理结果") || !strings.Contains(output, "已退出") {
+		t.Fatalf("interactive output missing expected sections:\n%s", output)
+	}
+	if strings.Contains(output, "\x1b") {
+		t.Fatalf("non-terminal output must not contain ANSI escape sequences:\n%q", output)
+	}
+	if _, err := os.Stat(sessionPath); !os.IsNotExist(err) {
+		t.Fatalf("expected session file to be removed, stat error = %v", err)
+	}
+}
+
+func TestRunCleanAgyProvider(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("AGY_CONVERSATION_ID", "")
+
+	root := t.TempDir()
+	codexHome := filepath.Join(root, "missing-codex")
+	agyHome := filepath.Join(root, "agy")
+	const id = "019a0000-0000-7000-8000-000000000040"
+	sessionDir := filepath.Join(agyHome, "brain", id)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "transcript.jsonl"), []byte("session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cachePath := filepath.Join(agyHome, "cache", "conversation_metadata.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cache := `{"conversations":{"` + id + `":{"summary":{"ID":"` + id + `","Title":"Agy target"}}}}`
+	if err := os.WriteFile(cachePath, []byte(cache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	exitCode := run(
+		[]string{
+			"clean",
+			"--codex-home", codexHome,
+			"--agy-home", agyHome,
+			"--provider", "agy",
+			"--id", id,
+			"--yes",
+		},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+	)
+	if exitCode != 0 {
+		t.Fatalf("Agy clean exit code = %d, stderr = %s\nstdout:\n%s", exitCode, stderr.String(), stdout.String())
+	}
+	if _, err := os.Stat(sessionDir); !os.IsNotExist(err) {
+		t.Fatalf("expected Agy brain directory to be removed, stat error = %v", err)
+	}
+	cacheData, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(cacheData), id) {
+		t.Fatalf("Agy metadata cache still contains removed session:\n%s", cacheData)
+	}
+}
+
+func TestInteractiveCommandRedrawsOnResize(t *testing.T) {
+	input := make(chan inputResult, 1)
+	resize := make(chan os.Signal, 1)
+	redrawn := make(chan struct{})
+	result := make(chan struct {
+		command string
+		ok      bool
+		err     error
+	}, 1)
+
+	go func() {
+		command, ok, err := readInteractiveCommand(input, resize, func() {
+			close(redrawn)
+		})
+		result <- struct {
+			command string
+			ok      bool
+			err     error
+		}{command: command, ok: ok, err: err}
+	}()
+
+	resize <- os.Interrupt
+	select {
+	case <-redrawn:
+	case <-time.After(2 * time.Second):
+		t.Fatal("resize did not trigger a redraw")
+	}
+	input <- inputResult{line: "r\n"}
+
+	select {
+	case got := <-result:
+		if got.err != nil || !got.ok || got.command != "r" {
+			t.Fatalf("unexpected command result: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("command reader did not return after input")
+	}
+}
